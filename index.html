@@ -7,6 +7,11 @@
 </head>
 <body>
   <main>
+    <div id="auth-panel" style="color:lightgreen;padding:12px">
+      <form id="auth-form"><input id="email" type="email" autocomplete="email" placeholder="E-mail" required><input id="password" type="password" autocomplete="current-password" placeholder="Senha" minlength="6" required><button type="submit">Entrar</button><button type="button" id="signup">Criar conta</button></form>
+      <button id="logout" hidden>Sair</button><button id="import-local" hidden>Importar tarefas deste navegador</button><button id="refresh-cloud" hidden>Atualizar dados</button><p id="sync-status" role="status" style="font-size:1rem">Conectando...</p>
+    </div>
+    <div id="workspace" hidden>
     <header>
         <h1><b><em>my</em> space</b></h1>
         <input id="task" placeholder="digite sua tarefa">
@@ -40,54 +45,121 @@
             <ul id="completed-list"></ul>
       </section>
     </div>
+  </div>
   </main>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.105.0/dist/umd/supabase.js"></script>
 <script>
     const storageKey = "my-space-task-data";
     const task = document.getElementById("task");
     const todoLists = document.querySelectorAll(".todo-list");
     const completedList = document.getElementById("completed-list");
-    const savedState = localStorage.getItem(storageKey);
-    const state = savedState === null
-        ? { tasks: [], events: [], statsResetAt: 0 }
-        : JSON.parse(savedState);
-
-    if (!Array.isArray(state.tasks) || !Number.isFinite(state.statsResetAt)) {
-        throw new Error("Os dados salvos das tarefas estão inválidos.");
+    const client = window.supabase.createClient("https://pateypkdoivszpbbbbwd.supabase.co", "sb_publishable_3kCMR1cRTZ5PFN47E5M6og_BdxiuqJ9");
+    const el = id => document.getElementById(id);
+    const status = message => el("sync-status").textContent = message;
+    const tasks = [], events = [];
+    let statsResetAt = 0, user = null, revision = null, busy = false, generation = 0;
+    const snapshot = () => ({tasks: structuredClone(tasks), events: structuredClone(events), statsResetAt});
+    function display(state) {
+        tasks.splice(0, tasks.length, ...state.tasks);
+        events.splice(0, events.length, ...state.events);
+        statsResetAt = state.statsResetAt;
+        renderTasks(); updateStats();
     }
-
-    const needsEventMigration = state.events === undefined;
-    if (needsEventMigration) {
-        state.events = [];
-        state.tasks.forEach((taskData) => {
-            if (Number.isFinite(taskData.createdAt)) {
-                state.events.push({ type: "added", at: taskData.createdAt });
-            }
-            if (Number.isFinite(taskData.completedAt)) {
-                state.events.push({ type: "completed", at: taskData.completedAt });
-            }
-        });
+    const empty = () => ({tasks: [], events: [], statsResetAt: 0});
+    function localData() {
+        try {
+            const data = JSON.parse(localStorage.getItem(storageKey));
+            if (!data || !Array.isArray(data.tasks) || !Number.isFinite(data.statsResetAt)) return null;
+            if (!Array.isArray(data.events)) data.events = data.tasks.flatMap(t => [
+                {type:"added", at:t.createdAt}, {type:"completed", at:t.completedAt}
+            ].filter(e => Number.isFinite(e.at)));
+            return data;
+        } catch { return null; }
     }
-
-    if (!Array.isArray(state.events) || state.events.some((event) =>
-        !event
-        || (event.type !== "added" && event.type !== "completed")
-        || !Number.isFinite(event.at)
-    )) {
-        throw new Error("O histórico salvo das estatísticas está inválido.");
+    function lock(value) {
+        busy = value;
+        el("workspace").inert = value;
+        el("logout").disabled = value;
+        el("import-local").disabled = value;
+        el("refresh-cloud").disabled = value;
     }
-
-    const tasks = state.tasks;
-    const events = state.events;
-    let statsResetAt = state.statsResetAt;
-
-    function saveState() {
-        localStorage.setItem(storageKey, JSON.stringify({ tasks, events, statsResetAt }));
+    async function loadCloud() {
+        if (!user || busy) return;
+        const id = user.id, token = generation;
+        lock(true);
+        try {
+            const {data,error} = await client.from("workspace_state").select("state,revision").eq("user_id",id).maybeSingle();
+            if (error) throw error;
+            if (token !== generation) return;
+            revision = data ? data.revision : null;
+            display(data ? data.state : empty());
+            el("workspace").hidden = false;
+            el("import-local").hidden = !localData() || revision !== null;
+            status("Dados sincronizados.");
+        } catch(e) { status("Não foi possível carregar: " + e.message); }
+        finally { lock(false); }
     }
-
-    if (needsEventMigration && savedState !== null) {
-        saveState();
+    async function saveState(previous) {
+        if (!user || busy) return;
+        const id = user.id, token = generation, next = snapshot();
+        lock(true);
+        try {
+            const query = revision === null
+                ? client.from("workspace_state").insert({user_id:id,state:next,revision:0})
+                : client.from("workspace_state").update({state:next,revision:revision+1}).eq("user_id",id).eq("revision",revision);
+            const {data,error} = await query.select("revision").maybeSingle();
+            if (error) throw error;
+            if (!data) throw Error("Dados alterados em outro navegador. Atualize e tente novamente.");
+            if (token !== generation) return;
+            revision = data.revision;
+            el("import-local").hidden = true;
+            status("Dados salvos na nuvem.");
+        } catch(e) {
+            if (token === generation) { display(previous); status("Alteração não salva: " + e.message); }
+        } finally { lock(false); }
     }
+    async function sessionChanged(session) {
+        const next = session?.user || null;
+        if (next?.id === user?.id && next) return;
+        generation++;
+        user = next; revision = null;
+        el("workspace").hidden = true;
+        el("auth-form").hidden = !!user;
+        el("logout").hidden = !user;
+        el("refresh-cloud").hidden = !user;
+        el("import-local").hidden = true;
+        display(empty());
+        lock(false);
+        if (user) await loadCloud(); else status("Entre para acessar suas tarefas.");
+    }
+    async function authenticate(signup) {
+        const email = el("email").value.trim(), password = el("password").value;
+        if (!el("auth-form").reportValidity()) return;
+        status("Aguarde...");
+        try {
+            const {data,error} = signup
+                ? await client.auth.signUp({email,password,options:{emailRedirectTo:"https://gglouise.github.io/myspacelou/"}})
+                : await client.auth.signInWithPassword({email,password});
+            if (error) throw error;
+            el("password").value = "";
+            if (data.session) await sessionChanged(data.session);
+            else status("Confira seu e-mail para confirmar a conta.");
+        } catch(e) { status(e.message); }
+    }
+    el("auth-form").addEventListener("submit", e => {e.preventDefault(); authenticate(false);});
+    el("signup").onclick = () => authenticate(true);
+    el("logout").onclick = async () => {const {error}=await client.auth.signOut(); if(error) status(error.message); else await sessionChanged(null);};
+    el("refresh-cloud").onclick = loadCloud;
+    el("import-local").onclick = async () => {
+        if (!user || busy || revision !== null) return;
+        const data = localData();
+        if (!data || !confirm("Importar os dados locais para esta conta?")) return;
+        const previous = snapshot(); display(data); await saveState(previous);
+    };
+    client.auth.onAuthStateChange((_event,session) => {setTimeout(() => sessionChanged(session),0);});
+    window.addEventListener("focus", loadCloud);
+    setInterval(loadCloud, 30000);
 
     function createTaskItem(taskData) {
         const item = document.createElement("li");
@@ -156,6 +228,8 @@
     }
 
     function add() {
+        if (!user || busy) return;
+        const previous = snapshot();
         const text = task.value.trim();
         if (text === "") {
             return;
@@ -169,7 +243,7 @@
             completedAt: null
         });
         events.push({ type: "added", at: now });
-        saveState();
+        saveState(previous);
         renderTasks();
         updateStats();
         task.value = "";
@@ -178,6 +252,8 @@
 
     document.querySelectorAll(".todo-list").forEach((todoList) => {
         todoList.addEventListener("click", (event) => {
+            if (!user || busy) return;
+            const previous = snapshot();
             const item = event.target.closest("li");
             if (!item) {
                 return;
@@ -190,13 +266,15 @@
 
             taskData.completedAt = Date.now();
             events.push({ type: "completed", at: taskData.completedAt });
-            saveState();
+            saveState(previous);
             renderTasks();
             updateStats();
         });
     });
 
     completedList.addEventListener("click", (event) => {
+        if (!user || busy) return;
+        const previous = snapshot();
         const item = event.target.closest("li");
         if (!item) {
             return;
@@ -208,15 +286,17 @@
         }
 
         tasks.splice(taskIndex, 1);
-        saveState();
+        saveState(previous);
         renderTasks();
         updateStats();
     });
 
     function resetStats() {
+        if (!user || busy) return;
+        const previous = snapshot();
         statsResetAt = Date.now();
         events.length = 0;
-        saveState();
+        saveState(previous);
         updateStats();
     }
 
@@ -231,6 +311,8 @@
     setInterval(updateStats, 60_000);
 </script>
 <style>
+    [hidden] { display: none !important; }
+    #workspace:not([hidden]) { display:flex; flex-direction:column; flex:1; }
     * {
         margin: 0;
         padding: 0;
