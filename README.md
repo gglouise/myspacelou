@@ -11,7 +11,7 @@ Esta página é uma lista de tarefas chamada **My Space**, feita com HTML, CSS e
 - A seção **marks** mostra barras percentuais de progresso para hoje e este mês, de 0 a 100, além do botão de reset e da data do último reset.
 - Em telas estreitas, as seções ficam empilhadas e os controles se ajustam à largura do celular.
 - No celular, a seção **marks** usa título, espaçamentos e barras menores para ocupar menos espaço.
-- A página usa fundo preto, detalhes verdes, bordas arredondadas e a imagem `assets/background-floral-neon.webp` centralizada como fundo.
+- A página usa fundo preto, detalhes verdes, bordas arredondadas e a imagem `assets/background-floral-neon.png` centralizada como fundo.
 - Uma camada escura translúcida mantém o conteúdo legível sobre a imagem.
 
 ## Como o código funciona
