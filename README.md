@@ -40,7 +40,7 @@ Todo o projeto está no `index.html`, dividido em estrutura HTML, estilos CSS e 
 - Para uma tarefa válida, `add()` cria um `<li>` com uma estrela e o adiciona à primeira lista de tarefas.
 - Um listener em cada `.todo-list` move o item clicado para `#completed-list`.
 - Um clique em um item de `#completed-list` o remove da página.
-- As tarefas e as datas de criação/conclusão são salvas em `localStorage`, permitindo restaurá-las ao reabrir a página.
+- As tarefas, eventos e resets são salvos no Supabase por conta autenticada. O localStorage antigo é preservado para importação opcional.
 - `updateStats()` calcula a proporção de tarefas concluídas sobre adicionadas no dia e no mês, atualizando os percentuais e o preenchimento verde das barras.
 - Apagar uma tarefa finalizada remove apenas o item da lista; o evento de conclusão continua no histórico. `resetStats()` limpa esse histórico, mantém as tarefas e atualiza o marcador do último reset.
 - Após adicionar, a função limpa o campo e devolve o foco para ele.
@@ -58,8 +58,14 @@ O campo vazio ou preenchido apenas com espaços não adiciona uma tarefa. Depois
 
 ## Observação
 
-As contagens são salvas no navegador e consideram o dia e o mês locais. Apagar tarefas finalizadas não diminui as contagens; apenas o botão de reset limpa o histórico. As tarefas permanecem nas listas e a página mostra a data e hora do último reset.
+As contagens são salvas no Supabase e consideram o dia e o mês locais. Apagar tarefas finalizadas não diminui as contagens; apenas o botão de reset limpa o histórico. As tarefas permanecem nas listas e a página mostra a data e hora do último reset.
 
 ## Executar
 
-Abra o arquivo `index.html` em um navegador.
+Abra https://gglouise.github.io/myspacelou/ em um navegador.
+
+## Sincronização e autenticação
+
+Crie uma conta ou entre com e-mail e senha. Confirme o e-mail se solicitado. A tabela `workspace_state` usa RLS por `auth.uid()` e controle de revisão para impedir sobrescritas concorrentes. Os dados são atualizados ao retornar à aba e a cada 30 segundos; o botão Atualizar dados permite recarregar manualmente. Para importar dados antigos, entre pelo navegador original antes de criar tarefas na nuvem e use Importar tarefas deste navegador. A importação não apaga o armazenamento antigo. Em caso de falha de gravação, a interface restaura o estado anterior; atualize e tente novamente. Não há suporte a edição offline. A chave publishable é pública por design; nunca inclua service_role ou secret keys.
+
+Configure a URL do site e a URL de redirecionamento de autenticação no painel Supabase para https://gglouise.github.io/myspacelou/.
